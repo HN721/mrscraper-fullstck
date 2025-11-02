@@ -1,0 +1,104 @@
+version: '3.9'
+
+services:
+  # --- MySQL untuk Product Service ---
+  mysql_product:
+    image: mysql:8.0
+    container_name: mysql_product
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: product_db
+      MYSQL_USER: user
+      MYSQL_PASSWORD: password
+    ports:
+      - "3307:3306"
+    volumes:
+      - mysql_product_data:/var/lib/mysql
+
+  # --- MySQL untuk Order Service ---
+  mysql_order:
+    image: mysql:8.0
+    container_name: mysql_order
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: orders_db
+      MYSQL_USER: user
+      MYSQL_PASSWORD: password
+    ports:
+      - "3308:3306"
+    volumes:
+      - mysql_order_data:/var/lib/mysql
+
+  # --- Redis Cache ---
+  redis:
+    image: redis:7-alpine
+    container_name: redis
+    restart: always
+    ports:
+      - "6379:6379"
+
+  # --- RabbitMQ Message Broker ---
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: rabbitmq
+    restart: always
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+
+  # --- Product Service (NestJS) ---
+  product-service:
+    build: ./product-service
+    container_name: product_service
+    restart: always
+    ports:
+      - "8001:8001"
+    depends_on:
+      - mysql_product
+      - redis
+      - rabbitmq
+    environment:
+      - REDIS_URL=redis://redis:6379
+      - DB_HOST=mysql_product
+      - DB_PORT=3306
+      - DB_USER=user
+      - DB_PASS=password
+      - DB_NAME=product_db
+      - RABBITMQ_URL=amqp://guest:guest@rabbitmq:5672
+    command: >
+      sh -c "echo '⏳ Waiting for RabbitMQ...' &&
+             sleep 10 &&
+             npm run start:dev"
+
+  # --- Order Service (Go) ---
+  order-service:
+    build: ./order-service
+    container_name: order_service
+    restart: always
+    ports:
+      - "8002:8080"
+    depends_on:
+      - mysql_order
+      - redis
+      - rabbitmq
+    environment:
+      - PORT=8080
+      - DB_DSN=user:password@tcp(mysql_order:3306)/orders_db?parseTime=true
+      - REDIS_ADDR=redis:6379
+      - REDIS_PASS=
+      - RABBITMQ_URL=amqp://guest:guest@rabbitmq:5672
+      - PRODUCT_SERVICE_URL=http://product-service:8001
+    command: >
+      sh -c "echo '⏳ Waiting for RabbitMQ...' &&
+             sleep 10 &&
+             ./order-service"
+
+
+volumes:
+  mysql_product_data:
+  mysql_order_data:
